@@ -61,8 +61,8 @@ quartz/static/katex-fonts/  自托管 KaTeX 字体
 
 1. 在 GitHub 新建 **public** 仓库 `Eagle-Ye/paper-store`（空仓库即可）。
 2. 把本目录内容推送到 `main` 分支。
-3. 打开仓库 **Settings → Pages**，把 **Build and deployment → Source** 设为 **GitHub Actions**。
-4. 打开 **Actions** 页，等待 `Build and deploy Paper Store` 完成。
+3. 打开 **Actions** 页，等待 `Build and deploy Paper Store` 完成。工作流会尝试自动开启 Pages。
+4. 如果部署步骤提示 Pages 未启用，打开仓库 **Settings → Pages**，把 **Build and deployment → Source** 设为 **GitHub Actions**，然后重新运行工作流。
 5. 访问 <https://eagle-ye.github.io/paper-store/>。
 
 ## 本地构建（可选）

@@ -27,6 +27,11 @@ jobs:
       - name: Build content from inbox
         run: python3 scripts/prepare_content.py
 
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
+
       - name: Build Quartz site
         uses: quartz-community/action@v1
         with:
