@@ -152,7 +152,20 @@ def add_title(text: str, fallback: str) -> tuple[str, str]:
         if m:
             raw = m.group(1).strip()
             if raw and not raw.startswith(("|", ">")):
-                title = raw.strip("\"'")
+                # The title we wrote ourselves is a JSON-quoted YAML scalar.
+                # Decode it so a second add_title() call (or an existing
+                # hand-written quoted title) returns the real title instead of
+                # a string containing backslash escapes.
+                if raw.startswith('"') and raw.endswith('"'):
+                    try:
+                        decoded = json.loads(raw)
+                        title = decoded if isinstance(decoded, str) else raw[1:-1]
+                    except json.JSONDecodeError:
+                        title = raw[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+                elif raw.startswith("'") and raw.endswith("'"):
+                    title = raw[1:-1].replace("''", "'")
+                else:
+                    title = raw
     if title is None:
         title = title_from_markdown(body) or fallback
 
@@ -248,6 +261,54 @@ def convert_display_math(text: str) -> str:
     return "".join(out)
 
 
+def normalize_dollar_display(text: str) -> str:
+    r"""Put single-line $$...$$ display math on its own lines.
+
+    Quartz (remark-math) expects block math delimiters on separate lines.
+    Several papers in this repository write display equations as
+    ``$$...$$`` on one line, sometimes indented inside a list.  Convert those
+    to the multi-line form while leaving already-multi-line $$ blocks alone.
+    Code has already been replaced by placeholders before this runs.
+    """
+    lines = text.splitlines(keepends=True)
+    out: list[str] = []
+    in_display = False
+
+    for line in lines:
+        nl = "\n" if line.endswith("\n") else ""
+        body = line[:-1] if nl else line
+        prefix, rest = split_blockquote(body)
+        stripped = rest.strip()
+
+        if in_display:
+            out.append(line)
+            if stripped == "$$":
+                in_display = False
+            continue
+
+        if stripped == "$$":
+            out.append(line)
+            in_display = True
+            continue
+
+        # Single-line $$...$$ (possibly indented inside a list item).
+        if (
+            stripped.startswith("$$")
+            and stripped.endswith("$$")
+            and stripped.count("$$") == 2
+            and len(stripped) > 4
+        ):
+            indent_match = re.match(r"^[ \t]*", rest)
+            indent = indent_match.group(0) if indent_match else ""
+            inner = stripped[2:-2].strip()
+            out.append(prefix + indent + "$$" + nl)
+            out.append(prefix + indent + inner + nl)
+            out.append(prefix + indent + "$$" + nl)
+        else:
+            out.append(line)
+    return "".join(out)
+
+
 def convert_inline_math(text: str) -> str:
     r"""Convert \(...\) to $...$ (after code protection)."""
 
@@ -260,6 +321,7 @@ def convert_inline_math(text: str) -> str:
 
 def convert_math(text: str) -> str:
     protected, placeholders = protect_code(text)
+    protected = normalize_dollar_display(protected)
     protected = convert_display_math(protected)
     protected = convert_inline_math(protected)
     for key, original in placeholders.items():
