@@ -1,0 +1,48 @@
+name: Build and deploy Paper Store
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Build content from inbox
+        run: python3 scripts/prepare_content.py
+
+      - name: Build Quartz site
+        uses: quartz-community/action@v1
+        with:
+          directory: content
+          config: quartz.config.yaml
+          base-url: eagle-ye.github.io/paper-store
+          quartz-version: 5.5.0
+          output: public
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

@@ -1,0 +1,34 @@
+extends: default
+
+configuration:
+  pageTitle: Paper Store
+  pageTitleSuffix: ""
+  baseUrl: eagle-ye.github.io/paper-store
+  locale: zh-CN
+  analytics: null
+  theme:
+    fontOrigin: selfHosted
+    cdnCaching: false
+    typography:
+      header: "Schibsted Grotesk"
+      body: "Source Sans Pro"
+      code: "IBM Plex Mono"
+
+plugins:
+  # Keep the site deliberately small: reading, search, explorer, TOC, dark mode.
+  - source: "@quartz-community/graph"
+    enabled: false
+  - source: "@quartz-community/backlinks"
+    enabled: false
+  - source: "@quartz-community/og-image"
+    enabled: false
+  - source: "@quartz-community/cname"
+    enabled: false
+  - source: "@quartz-community/footer"
+    enabled: false
+  - source: "@quartz-community/content-meta"
+    enabled: false
+  - source: "@quartz-community/folder-page"
+    enabled: false
+  - source: "@quartz-community/short-permalinks"
+    enabled: false
