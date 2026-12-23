@@ -1,4 +1,4 @@
-@use "./variables.scss" as *;
+﻿@use "./variables.scss" as *;
 
 /* Paper Store reading tweaks */
 :root {
@@ -31,5 +31,7 @@ article table {
    that actually contain child folders (CUDA guide, its parts, the paper
    library); leaf chapters and papers should not show a dead arrow. */
 .explorer .nav-folder:not(:has(.nav-folder-children > .nav-folder)) > .folder-container .collapse-icon {
-  display: none;
+  /* Keep the icon box (opacity, not display/visibility): Quartz's click handler
+     treats a missing arrow as 'no link', which would swallow navigation on leaf pages. */
+  opacity: 0;
 }
