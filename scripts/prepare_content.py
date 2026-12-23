@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import posixpath
 import re
 import shutil
 import sys
@@ -102,6 +103,10 @@ CUDA_PARTS = [
         ],
     ),
 ]
+
+CUDA_CHAPTER_PART = {
+    slug: part_slug for part_slug, _title, slugs in CUDA_PARTS for slug in slugs
+}
 
 # Safety limits for zips uploaded through GitHub's web UI.
 MAX_ZIP_FILES = 600
@@ -712,36 +717,49 @@ def convert_admonitions(text: str) -> str:
 
 
 def build_cuda_link_map(source_dir: Path) -> dict[str, str]:
-    """Map old NVIDIA/MkDocs page basenames to our flat chapter slugs."""
+    """Map old NVIDIA/MkDocs basenames to targets relative to the guide root.
+
+    Chapter targets are nested under their part, e.g.
+    ``part1-intro/01-introduction``; part targets are just ``part1-intro``.
+    """
     mapping: dict[str, str] = {}
     for p in sorted((source_dir / "chapters").glob("*.md")):
         raw = p.read_text(encoding="utf-8", errors="replace")
+        part_slug = CUDA_CHAPTER_PART.get(p.stem)
+        target = f"{part_slug}/{p.stem}" if part_slug else p.stem
         m = re.search(
             r"原文地址：\[https://docs\.nvidia\.com/cuda/cuda-programming-guide/([^\]\s]+)\]",
             raw,
         )
         if m:
-            mapping[Path(m.group(1)).name] = p.stem
+            mapping[Path(m.group(1)).name] = target
         # Links from the guide landing page (chapters/01-introduction.md).
-        mapping[p.name] = p.stem
+        mapping[p.name] = target
     # A handful of legacy links in the device API appendix use index.html for
     # the language-extensions page's warp-vote section.
-    mapping.setdefault("index.html", "37-language-extensions")
+    mapping.setdefault("index.html", "part5-appendices/37-language-extensions")
     # Spelling variants left behind by the upstream translation.
-    mapping.setdefault("interprocess-communication.html", "28-ipc")
-    mapping.setdefault("__shared__-memory.html", "37-language-extensions")
+    mapping.setdefault("interprocess-communication.html", "part4-special/28-ipc")
+    mapping.setdefault(
+        "__shared__-memory.html", "part5-appendices/37-language-extensions"
+    )
     return mapping
 
 
-def rewrite_cuda_links(text: str, context: str, mapping: dict[str, str]) -> str:
-    """Point old chapter links at the new flat pages.
+def _relative_from_guide_root(target: str, current_dir: str) -> str:
+    rel = posixpath.relpath(target.rstrip("/"), start=current_dir or ".")
+    if not rel.startswith("."):
+        rel = "./" + rel
+    return rel + "/"
+
+
+def rewrite_cuda_links(text: str, current_dir: str, mapping: dict[str, str]) -> str:
+    """Point old chapter links at the nested part/chapter pages.
 
     Page links are rewritten; old English section anchors are dropped because
     the translated headings have new Quartz-generated anchors.  Same-page
     #anchors and external links are left untouched.
     """
-    prefix = "../" if context in {"chapter", "about"} else "./"
-
     def repl(m: re.Match[str]) -> str:
         label, target, title = m.group(1), m.group(2), m.group(3) or ""
         if re.match(r"^(?:https?:|mailto:|//|#)", target):
@@ -755,14 +773,39 @@ def rewrite_cuda_links(text: str, context: str, mapping: dict[str, str]) -> str:
             slug = mapping.get(base[:-3] + ".md") or mapping.get(base[:-3])
         if not slug:
             return m.group(0)
-        return f"[{label}]({prefix}{slug}/{title})"
+        return f"[{label}]({_relative_from_guide_root(slug, current_dir)}{title})"
 
     return CUDA_LINK_RE.sub(repl, text)
+
+
+def rewrite_cuda_images(text: str, current_dir: str) -> str:
+    """Rewrite ../images/... for pages that now sit two levels below the root."""
+
+    def repl(m: re.Match[str]) -> str:
+        alt, target = m.group(1), m.group(2)
+        if not (target.startswith("../images/") or target.startswith("images/")):
+            return m.group(0)
+        name = Path(target).name
+        return f"![{alt}]({_relative_from_guide_root(f'images/{name}', current_dir).rstrip('/')})"
+
+    return re.sub(r"!\[([^\]]*)\]\(([^)\s]+)\)", repl, text)
 
 
 def cuda_page_title(raw: str) -> str:
     stripped = strip_cuda_page_header(raw)
     return title_from_markdown(stripped) or "CUDA 编程指南"
+
+
+def add_cuda_alias(text: str, alias: str) -> str:
+    """Add an old flat URL as an alias so existing bookmarks keep working."""
+    fm, body = split_frontmatter(text)
+    if fm is None:
+        return text
+    lines = fm.splitlines(keepends=True)
+    if not lines or lines[-1].strip() != "---":
+        return text
+    lines.insert(len(lines) - 1, f"aliases: [{yaml_quote(alias)}]\n")
+    return "".join(lines) + body
 
 
 def fix_cuda_function_examples(text: str) -> str:
@@ -789,7 +832,7 @@ def build_cuda_toc(source_dir: Path) -> str:
             p = source_dir / "chapters" / f"{slug}.md"
             title = cuda_page_title(p.read_text(encoding="utf-8", errors="replace"))
             safe_title = title.replace("[", r"\[").replace("]", r"\]")
-            lines.append(f"- [{safe_title}](./{slug}/)")
+            lines.append(f"- [{safe_title}](./{part_slug}/{slug}/)")
         lines.append("")
     lines.append("- [项目说明（README）](./about/)")
     lines.append("")
@@ -807,8 +850,9 @@ def prepare_cuda_guide() -> int:
 
     mapping = build_cuda_link_map(CUDA_SOURCE)
 
-    # All images referenced by the guide; relative ../images/... paths work
-    # because chapter pages are one level below /cuda-programming-guide/.
+    # All images referenced by the guide live at
+    # /cuda-programming-guide/images/; image paths in nested chapter pages are
+    # rewritten below to ../../images/....
     for img in sorted((CUDA_SOURCE / "images").iterdir()):
         if img.is_file() and img.name not in IGNORED_NAMES:
             shutil.copy2(img, CUDA / "images" / img.name)
@@ -825,7 +869,8 @@ def prepare_cuda_guide() -> int:
     )
     landing = re.sub(r"</?div[^>]*>\s*\n?", "", landing)
     landing = re.sub(r"\{\s*\.md-button[^}]*\}", "", landing)
-    landing = rewrite_cuda_links(landing, "landing", mapping)
+    landing = rewrite_cuda_links(landing, "", mapping)
+    landing = rewrite_cuda_images(landing, "")
     landing = convert_math(landing)
     landing, _ = add_title(landing, "CUDA 编程指南（中文版）")
     (CUDA / "index.md").write_text(landing, encoding="utf-8", newline="\n")
@@ -836,6 +881,7 @@ def prepare_cuda_guide() -> int:
     if readme.exists():
         raw = readme.read_text(encoding="utf-8", errors="replace")
         raw = rewrite_cuda_links(raw, "about", mapping)
+        raw = rewrite_cuda_images(raw, "about")
         raw = convert_math(raw)
         raw, _ = add_title(raw, "项目说明")
         about_dir = CUDA / "about"
@@ -843,19 +889,40 @@ def prepare_cuda_guide() -> int:
         (about_dir / "index.md").write_text(raw, encoding="utf-8", newline="\n")
 
     chapter_count = 0
-    for p in sorted((CUDA_SOURCE / "chapters").glob("*.md")):
-        raw = p.read_text(encoding="utf-8", errors="replace")
+    for part_slug, _part_title, slugs in CUDA_PARTS:
+        # The part overview is the folder index, so Explorer can show it as a
+        # collapsible parent of its chapters (1. -> 1.1, 1.2, 1.3).
+        part_path = CUDA_SOURCE / "chapters" / f"{part_slug}.md"
+        raw = part_path.read_text(encoding="utf-8", errors="replace")
         raw = strip_cuda_page_header(raw)
         raw = strip_cuda_trailing_toc(raw)
-        raw = rewrite_cuda_links(raw, "chapter", mapping)
+        raw = rewrite_cuda_links(raw, part_slug, mapping)
+        raw = rewrite_cuda_images(raw, part_slug)
         raw = convert_admonitions(raw)
-        raw = fix_cuda_function_examples(raw)
         raw = convert_math(raw)
-        raw, _ = add_title(raw, p.stem)
-        dest = CUDA / p.stem
-        dest.mkdir(parents=True, exist_ok=True)
-        (dest / "index.md").write_text(raw, encoding="utf-8", newline="\n")
-        chapter_count += 1
+        raw, _ = add_title(raw, part_slug)
+        part_dir = CUDA / part_slug
+        part_dir.mkdir(parents=True, exist_ok=True)
+        (part_dir / "index.md").write_text(raw, encoding="utf-8", newline="\n")
+
+        for slug in slugs:
+            p = CUDA_SOURCE / "chapters" / f"{slug}.md"
+            raw = p.read_text(encoding="utf-8", errors="replace")
+            raw = strip_cuda_page_header(raw)
+            raw = strip_cuda_trailing_toc(raw)
+            raw = rewrite_cuda_links(raw, f"{part_slug}/{slug}", mapping)
+            raw = rewrite_cuda_images(raw, f"{part_slug}/{slug}")
+            raw = convert_admonitions(raw)
+            raw = fix_cuda_function_examples(raw)
+            raw = convert_math(raw)
+            raw, _ = add_title(raw, p.stem)
+            # The /index suffix makes alias-redirects emit
+            # <old-slug>/index.html (a directory URL), matching the old URL.
+            raw = add_cuda_alias(raw, f"/cuda-programming-guide/{slug}/index")
+            dest = part_dir / slug
+            dest.mkdir(parents=True, exist_ok=True)
+            (dest / "index.md").write_text(raw, encoding="utf-8", newline="\n")
+            chapter_count += 1
 
     log(
         f"OK  CUDA guide -> /cuda-programming-guide/  | "

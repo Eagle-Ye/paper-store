@@ -51,6 +51,8 @@
 
 - 内容来自《NVIDIA CUDA Programming Guide》中文翻译项目，共 46 个章节页面（5 个部分）。
 - 页面开头的“本文档为……官方文档中文翻译版 / 原文地址 / 本页面是否有帮助？”等模板已删除；阅读页直接从正文章节开始。
+- 左侧 Explorer 按 5 个部分分组：`1.` 可收起/展开 `1.1`、`1.2`…；没有子项的文章不再显示箭头。
+- 章节地址现在是 `/cuda-programming-guide/<部分>/<章节>/`；旧的 `/cuda-programming-guide/<章节>/` 地址会自动跳转。
 - 章节源文件在 [`cuda-guide/chapters/`](cuda-guide/chapters/)；图片在 [`cuda-guide/images/`](cuda-guide/images/)。
 - `scripts/prepare_content.py` 会自动生成 `content/cuda-programming-guide/`、每章目录和完整目录页；它不经过 `inbox/`，与论文库完全独立。
 - `cuda-guide/README.md` 作为“项目说明”页面保留。

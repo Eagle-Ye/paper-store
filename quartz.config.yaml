@@ -48,3 +48,9 @@ plugins:
     enabled: false
   - source: "@quartz-community/darkmode"
     enabled: false
+  - source: "@quartz-community/explorer"
+    enabled: true
+    options:
+      folderDefaultState: open
+      folderClickBehavior: link
+      useSavedState: true
