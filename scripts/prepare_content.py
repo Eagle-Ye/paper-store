@@ -27,7 +27,81 @@ ROOT = Path(__file__).resolve().parent.parent
 INBOX = ROOT / "inbox"
 CONTENT = ROOT / "content"
 PAPERS = CONTENT / "papers"
+CUDA_SOURCE = ROOT / "cuda-guide"
+CUDA = CONTENT / "cuda-programming-guide"
 WORK = ROOT / ".work"
+
+# Order used by the original MkDocs navigation.  Chapter files are flat in
+# cuda-guide/chapters/; the landing page groups them into the five parts.
+CUDA_PARTS = [
+    (
+        "part1-intro",
+        "第一部分：CUDA 简介",
+        ["01-introduction", "02-programming-model", "03-cuda-platform"],
+    ),
+    (
+        "part2-basics",
+        "第二部分：CUDA GPU 编程",
+        [
+            "04-cuda-cpp-intro",
+            "05-simt-kernels",
+            "06-async-execution",
+            "07-unified-memory",
+            "08-nvcc",
+        ],
+    ),
+    (
+        "part3-advanced",
+        "第三部分：高级 CUDA",
+        [
+            "09-advanced-apis",
+            "10-advanced-kernel",
+            "11-driver-api",
+            "12-multi-gpu",
+            "13-feature-survey",
+        ],
+    ),
+    (
+        "part4-special",
+        "第四部分：CUDA 高级特性",
+        [
+            "14-unified-memory",
+            "15-cuda-graphs",
+            "16-stream-memory",
+            "17-cooperative-groups",
+            "18-dependent-launch",
+            "19-green-contexts",
+            "20-lazy-loading",
+            "21-error-log",
+            "22-async-barriers",
+            "23-pipelines",
+            "24-async-copies",
+            "25-cluster-launch",
+            "26-l2-cache",
+            "27-memory-sync",
+            "28-ipc",
+            "29-virtual-memory",
+            "30-extended-gpu-memory",
+            "31-dynamic-parallelism",
+            "32-interop",
+            "33-driver-entry",
+        ],
+    ),
+    (
+        "part5-appendices",
+        "第五部分：技术附录",
+        [
+            "34-compute-capabilities",
+            "35-env-variables",
+            "36-cpp-support",
+            "37-language-extensions",
+            "38-floating-point",
+            "39-device-apis",
+            "40-memory-model",
+            "41-execution-model",
+        ],
+    ),
+]
 
 # Safety limits for zips uploaded through GitHub's web UI.
 MAX_ZIP_FILES = 600
@@ -223,7 +297,15 @@ def protect_code(text: str) -> tuple[str, dict[str, str]]:
 
 
 def convert_display_math(text: str) -> str:
-    r"""Convert standalone \[ ... \] blocks to $$ ... $$ lines, keeping blockquotes."""
+    r"""Convert \[ ... \] blocks to $$ ... $$ lines, keeping blockquotes.
+
+    Handles all three shapes used by the notes:
+      * a one-line ``\[ x = y \]``;
+      * ``\[`` and ``\]`` on their own lines;
+      * an opening line that already contains the first formula line, and a
+        closing line that contains the last formula line (common in the CUDA
+        guide's ``\begin{split}`` blocks).
+    """
     lines = text.splitlines(keepends=True)
     out: list[str] = []
     in_display = False
@@ -237,6 +319,12 @@ def convert_display_math(text: str) -> str:
 
         if in_display:
             if stripped == r"\]":
+                out.append(prefix + "$$" + nl)
+                in_display = False
+            elif stripped.endswith(r"\]"):
+                before = stripped[:-2].rstrip()
+                if before:
+                    out.append(prefix + before + nl)
                 out.append(prefix + "$$" + nl)
                 in_display = False
             else:
@@ -253,6 +341,13 @@ def convert_display_math(text: str) -> str:
             out.append(prefix + "$$" + nl)
             out.append(prefix + inner + nl)
             out.append(prefix + "$$" + nl)
+        elif stripped.startswith(r"\["):
+            after = stripped[2:].strip()
+            out.append(prefix + "$$" + nl)
+            if after:
+                out.append(prefix + after + nl)
+            in_display = True
+            opened_line = lineno
         else:
             out.append(line)
 
@@ -319,11 +414,27 @@ def convert_inline_math(text: str) -> str:
     return re.sub(r"\\\((.+?)\\\)", repl, text, flags=re.S)
 
 
+def escape_wikilinks(text: str) -> str:
+    r"""Stop Quartz from treating literal [[...]] as wiki links.
+
+    The CUDA translation contains C++ attributes such as ``[[deprecated]]``,
+    C++ draft references such as ``[[intro.progress]]``, and footnote-style
+    labels such as ``[[1]](#fn-...)``.  Quartz resolves ``[[...]]`` as wiki
+    links, which produces wrong links and warnings.  Convert real Markdown
+    links to single-bracket labels and escape the remaining literal pairs.
+    """
+    title = re.compile(r"\[\[([^\]]+)\]\]\(")
+    text = title.sub(r"[\1](", text)
+    literal = re.compile(r"\[\[([^\]]+)\]\]")
+    return literal.sub(r"\\[\\[\1\\]\\]", text)
+
+
 def convert_math(text: str) -> str:
     protected, placeholders = protect_code(text)
     protected = normalize_dollar_display(protected)
     protected = convert_display_math(protected)
     protected = convert_inline_math(protected)
+    protected = escape_wikilinks(protected)
     for key, original in placeholders.items():
         protected = protected.replace(key, original)
     return protected
@@ -461,6 +572,298 @@ def process_markdown(path: Path, used_slugs: set[str]) -> tuple[str, str, str]:
     return slug, title, str(md.relative_to(ROOT))
 
 
+# ---------------------------------------------------------------------------
+# CUDA Programming Guide
+#
+# The guide is committed as source in cuda-guide/ and copied to the separate
+# /cuda-programming-guide/ section.  Unlike papers, it is not managed through
+# inbox/: its pages, images and navigation all live in the repository.
+# ---------------------------------------------------------------------------
+
+CUDA_TRAILING_TOC_RE = re.compile(
+    r"^\s*(?:本页内容|本页|在本页面|在本页|On this page|在此页面上)\s*$"
+)
+CUDA_LINK_RE = re.compile(r'(?<!!)\[([^\]]*)\]\(([^)\s]+)(\s+"[^"]*")?\)')
+
+
+def _cuda_h1_indices(lines: list[str]) -> list[int]:
+    """Line indexes of H1 headings outside fenced code blocks."""
+    indices: list[int] = []
+    in_fence = False
+    fence_char = ""
+    for i, raw in enumerate(lines):
+        line = raw.rstrip("\n")
+        _, rest = split_blockquote(line)
+        if in_fence:
+            if re.match(r"^\s{0,3}" + re.escape(fence_char) + r"{3,}\s*$", rest):
+                in_fence = False
+            continue
+        fence = re.match(r"^\s{0,3}(`{3,}|~{3,})", rest)
+        if fence:
+            in_fence = True
+            fence_char = fence.group(1)[0]
+            continue
+        if re.match(r"^#\s+", rest):
+            indices.append(i)
+    return indices
+
+
+def strip_cuda_page_header(text: str) -> str:
+    """Remove the per-page translation banner and the duplicated first H1.
+
+    Every chapter/part page starts with:
+        # short title
+        > 本文档为 [...](...) 官方文档中文翻译版
+        > 原文地址：[...](...)
+        ---
+        本页面是否有帮助？
+        # real page title
+        ...
+    The reader only needs the real page title and the body.
+    """
+    lines = text.splitlines(keepends=True)
+    h1s = _cuda_h1_indices(lines)
+    if len(h1s) >= 2:
+        between = "".join(lines[h1s[0]:h1s[1]])
+        if "本文档为" in between and "官方文档中文翻译版" in between:
+            return "".join(lines[h1s[1]:])
+    return text
+
+
+def strip_cuda_trailing_toc(text: str) -> str:
+    """Drop the MkDocs ``本页内容``/``On this page`` stand-alone footer."""
+    lines = text.splitlines(keepends=True)
+    while lines and not lines[-1].strip():
+        lines.pop()
+    while lines and CUDA_TRAILING_TOC_RE.match(lines[-1].rstrip("\n")):
+        lines.pop()
+        while lines and not lines[-1].strip():
+            lines.pop()
+    return "".join(lines).rstrip() + "\n"
+
+
+_ADMONITION_TITLES = {
+    "note": "注意",
+    "tip": "提示",
+    "hint": "提示",
+    "warning": "警告",
+    "important": "重要",
+    "info": "信息",
+    "caution": "小心",
+    "danger": "危险",
+    "example": "示例",
+    "question": "问题",
+    "quote": "引用",
+    "success": "成功",
+    "failure": "失败",
+    "bug": "缺陷",
+    "abstract": "摘要",
+    "todo": "待办",
+}
+
+
+def convert_admonitions(text: str) -> str:
+    """Convert MkDocs ``!!! note "注意"`` blocks to readable blockquotes."""
+    lines = text.splitlines(keepends=True)
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        raw = lines[i]
+        body = raw.rstrip("\n")
+        m = re.match(r'^([ \t]*)!!!\s+([A-Za-z]+)(?:\s+"([^"]*)")?\s*$', body)
+        if not m:
+            out.append(raw)
+            i += 1
+            continue
+
+        indent = m.group(1)
+        kind = m.group(2).lower()
+        title = m.group(3) or _ADMONITION_TITLES.get(kind, kind)
+        i += 1
+        body_lines: list[tuple[str, str]] = []
+        while i < len(lines):
+            raw2 = lines[i]
+            line2 = raw2.rstrip("\n")
+            if not line2.strip():
+                body_lines.append(("", raw2))
+                i += 1
+                continue
+            rest2 = line2[len(indent):] if indent and line2.startswith(indent) else line2
+            if re.match(r"^(?: {4}|\t)", rest2) and (not indent or line2.startswith(indent)):
+                content = rest2[4:] if rest2.startswith("    ") else rest2[1:]
+                body_lines.append((content, raw2))
+                i += 1
+                continue
+            break
+
+        while body_lines and not body_lines[-1][0].strip():
+            body_lines.pop()
+
+        out.append(f"{indent}> **{title}**\n")
+        out.append(f"{indent}>\n")
+        for content, _ in body_lines:
+            if content.strip():
+                out.append(f"{indent}> {content}\n")
+            else:
+                out.append(f"{indent}>\n")
+        out.append("\n")
+
+    return "".join(out)
+
+
+def build_cuda_link_map(source_dir: Path) -> dict[str, str]:
+    """Map old NVIDIA/MkDocs page basenames to our flat chapter slugs."""
+    mapping: dict[str, str] = {}
+    for p in sorted((source_dir / "chapters").glob("*.md")):
+        raw = p.read_text(encoding="utf-8", errors="replace")
+        m = re.search(
+            r"原文地址：\[https://docs\.nvidia\.com/cuda/cuda-programming-guide/([^\]\s]+)\]",
+            raw,
+        )
+        if m:
+            mapping[Path(m.group(1)).name] = p.stem
+        # Links from the guide landing page (chapters/01-introduction.md).
+        mapping[p.name] = p.stem
+    # A handful of legacy links in the device API appendix use index.html for
+    # the language-extensions page's warp-vote section.
+    mapping.setdefault("index.html", "37-language-extensions")
+    # Spelling variants left behind by the upstream translation.
+    mapping.setdefault("interprocess-communication.html", "28-ipc")
+    mapping.setdefault("__shared__-memory.html", "37-language-extensions")
+    return mapping
+
+
+def rewrite_cuda_links(text: str, context: str, mapping: dict[str, str]) -> str:
+    """Point old chapter links at the new flat pages.
+
+    Page links are rewritten; old English section anchors are dropped because
+    the translated headings have new Quartz-generated anchors.  Same-page
+    #anchors and external links are left untouched.
+    """
+    prefix = "../" if context in {"chapter", "about"} else "./"
+
+    def repl(m: re.Match[str]) -> str:
+        label, target, title = m.group(1), m.group(2), m.group(3) or ""
+        if re.match(r"^(?:https?:|mailto:|//|#)", target):
+            return m.group(0)
+        path = target.split("#", 1)[0]
+        if not path:
+            return m.group(0)
+        base = path.rstrip("/").rsplit("/", 1)[-1]
+        slug = mapping.get(base)
+        if not slug and base.lower().endswith(".md"):
+            slug = mapping.get(base[:-3] + ".md") or mapping.get(base[:-3])
+        if not slug:
+            return m.group(0)
+        return f"[{label}]({prefix}{slug}/{title})"
+
+    return CUDA_LINK_RE.sub(repl, text)
+
+
+def cuda_page_title(raw: str) -> str:
+    stripped = strip_cuda_page_header(raw)
+    return title_from_markdown(stripped) or "CUDA 编程指南"
+
+
+def fix_cuda_function_examples(text: str) -> str:
+    r"""Protect pseudo-links in the floating-point conversion tables.
+
+    The source writes ``__fadd_[rn,rz,ru,rd](x, y)`` outside backticks; in
+    Markdown this becomes a link whose target is ``x``.  It is a C/C++
+    function signature, not a link, so wrap the whole call in inline code.
+    """
+    pattern = re.compile(r"(?<!`)(__[A-Za-z0-9]+_)\[rn,rz,ru,rd\]\(([^)\n]*)\)")
+    return pattern.sub(
+        lambda m: f"`{m.group(1)}[rn,rz,ru,rd]({m.group(2)})`",
+        text,
+    )
+
+
+def build_cuda_toc(source_dir: Path) -> str:
+    lines = ["## 📚 文档目录", ""]
+    for part_slug, part_title, slugs in CUDA_PARTS:
+        lines.append(f"### {part_title}")
+        lines.append("")
+        lines.append(f"- [概述](./{part_slug}/)")
+        for slug in slugs:
+            p = source_dir / "chapters" / f"{slug}.md"
+            title = cuda_page_title(p.read_text(encoding="utf-8", errors="replace"))
+            safe_title = title.replace("[", r"\[").replace("]", r"\]")
+            lines.append(f"- [{safe_title}](./{slug}/)")
+        lines.append("")
+    lines.append("- [项目说明（README）](./about/)")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def prepare_cuda_guide() -> int:
+    """Copy and transform the CUDA guide into content/cuda-programming-guide/."""
+    if not CUDA_SOURCE.exists() or not (CUDA_SOURCE / "chapters").exists():
+        raise RuntimeError(f"CUDA guide source not found: {CUDA_SOURCE}")
+
+    if CUDA.exists():
+        shutil.rmtree(CUDA)
+    (CUDA / "images").mkdir(parents=True, exist_ok=True)
+
+    mapping = build_cuda_link_map(CUDA_SOURCE)
+
+    # All images referenced by the guide; relative ../images/... paths work
+    # because chapter pages are one level below /cuda-programming-guide/.
+    for img in sorted((CUDA_SOURCE / "images").iterdir()):
+        if img.is_file() and img.name not in IGNORED_NAMES:
+            shutil.copy2(img, CUDA / "images" / img.name)
+
+    # Landing page: keep the original intro / concepts / translation notes,
+    # replace its MkDocs HTML cards with a complete, Quartz-friendly contents.
+    landing = (CUDA_SOURCE / "index.md").read_text(encoding="utf-8", errors="replace")
+    toc = build_cuda_toc(CUDA_SOURCE)
+    landing = re.sub(
+        r"## 📚 文档结构.*?(?=## 🔑 核心概念速查)",
+        lambda _m: toc + "\n---\n\n",
+        landing,
+        flags=re.S,
+    )
+    landing = re.sub(r"</?div[^>]*>\s*\n?", "", landing)
+    landing = re.sub(r"\{\s*\.md-button[^}]*\}", "", landing)
+    landing = rewrite_cuda_links(landing, "landing", mapping)
+    landing = convert_math(landing)
+    landing, _ = add_title(landing, "CUDA 编程指南（中文版）")
+    (CUDA / "index.md").write_text(landing, encoding="utf-8", newline="\n")
+
+    # README is kept as a small "about" page so every Markdown file from the
+    # project is represented, without mixing project instructions into the guide.
+    readme = CUDA_SOURCE / "README.md"
+    if readme.exists():
+        raw = readme.read_text(encoding="utf-8", errors="replace")
+        raw = rewrite_cuda_links(raw, "about", mapping)
+        raw = convert_math(raw)
+        raw, _ = add_title(raw, "项目说明")
+        about_dir = CUDA / "about"
+        about_dir.mkdir(parents=True, exist_ok=True)
+        (about_dir / "index.md").write_text(raw, encoding="utf-8", newline="\n")
+
+    chapter_count = 0
+    for p in sorted((CUDA_SOURCE / "chapters").glob("*.md")):
+        raw = p.read_text(encoding="utf-8", errors="replace")
+        raw = strip_cuda_page_header(raw)
+        raw = strip_cuda_trailing_toc(raw)
+        raw = rewrite_cuda_links(raw, "chapter", mapping)
+        raw = convert_admonitions(raw)
+        raw = fix_cuda_function_examples(raw)
+        raw = convert_math(raw)
+        raw, _ = add_title(raw, p.stem)
+        dest = CUDA / p.stem
+        dest.mkdir(parents=True, exist_ok=True)
+        (dest / "index.md").write_text(raw, encoding="utf-8", newline="\n")
+        chapter_count += 1
+
+    log(
+        f"OK  CUDA guide -> /cuda-programming-guide/  | "
+        f"{chapter_count} chapters + landing + about"
+    )
+    return chapter_count
+
+
 def main() -> int:
     if not INBOX.exists():
         INBOX.mkdir(parents=True, exist_ok=True)
@@ -490,6 +893,13 @@ def main() -> int:
             errors.append(f"{path.name}: {exc}")
             log(f"ERR {path.name}: {exc}")
 
+    cuda_chapters = 0
+    try:
+        cuda_chapters = prepare_cuda_guide()
+    except Exception as exc:  # keep the paper library available if the guide is broken
+        errors.append(f"CUDA guide: {exc}")
+        log(f"ERR CUDA guide: {exc}")
+
     # A small hand-built library index, used on both the home page and /papers/.
     paper_lines: list[str] = []
     if papers:
@@ -504,13 +914,26 @@ def main() -> int:
         "title: Paper Store",
         "---",
         "",
-        "论文阅读库。",
+        "论文阅读库与 CUDA 编程指南。",
+        "",
+        "## 📚 论文库",
         "",
         f"共 {len(papers)} 篇。",
         "",
         *paper_lines,
         "",
     ]
+    if cuda_chapters:
+        home_lines += [
+            "---",
+            "",
+            "## 📘 CUDA 编程指南（中文版）",
+            "",
+            "NVIDIA CUDA Programming Guide 官方文档中文翻译版。",
+            "",
+            f"共 {cuda_chapters} 个章节页面 · [进入阅读 →](./cuda-programming-guide/)",
+            "",
+        ]
     (CONTENT / "index.md").write_text("\n".join(home_lines), encoding="utf-8", newline="\n")
 
     library_lines = [

@@ -1,6 +1,6 @@
 # Paper Store
 
-一个只做两件事的论文阅读站：**上传 Markdown 论文**、**在线阅读**。
+一个极简的 Markdown 阅读站：**上传 Markdown 论文**、**在线阅读**，并内置一份 **CUDA 编程指南（中文版）**。
 
 - 阅读地址：<https://eagle-ye.github.io/paper-store/>
 - 阅读站公开，不需要登录。
@@ -45,11 +45,24 @@
 - 免费 GitHub Pages 要求仓库公开；页面公开可读。
 - GitHub 在中国大陆的访问/加载速度不保证；如体验不好，内容可原样迁移到 VPS。
 
+## CUDA 编程指南（中文版）
+
+网站新增了独立于论文库的板块：**<https://eagle-ye.github.io/paper-store/cuda-programming-guide/>**
+
+- 内容来自《NVIDIA CUDA Programming Guide》中文翻译项目，共 46 个章节页面（5 个部分）。
+- 页面开头的“本文档为……官方文档中文翻译版 / 原文地址 / 本页面是否有帮助？”等模板已删除；阅读页直接从正文章节开始。
+- 章节源文件在 [`cuda-guide/chapters/`](cuda-guide/chapters/)；图片在 [`cuda-guide/images/`](cuda-guide/images/)。
+- `scripts/prepare_content.py` 会自动生成 `content/cuda-programming-guide/`、每章目录和完整目录页；它不经过 `inbox/`，与论文库完全独立。
+- `cuda-guide/README.md` 作为“项目说明”页面保留。
+
+修改指南章节时，直接改 `cuda-guide/chapters/` 下的 Markdown 或替换 `cuda-guide/images/` 中的图片，提交后 Actions 会自动重建。
+
 ## 仓库结构
 
 ```text
 inbox/                      你上传的论文 zip
-content/                    由 Actions 从 inbox 生成（不提交）
+cuda-guide/                 CUDA 中文指南源文件（chapters/、images/、index.md、README.md）
+content/                    由 Actions 生成（不提交）：papers/ 与 cuda-programming-guide/
 scripts/prepare_content.py  解压、转换公式、生成 frontmatter 与索引
 quartz.config.yaml          Quartz 5 配置（站点标题、baseUrl、语言等）
 quartz/styles/custom.scss   阅读排版 + 自托管 KaTeX 样式
