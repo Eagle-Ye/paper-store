@@ -95,6 +95,7 @@ npx quartz build --directory /path/to/paper-store/content \
 ## 说明
 
 - 这是“极简论文站”：没有登录、评论、阅读进度、高亮、AI、PDF 上传。
+- 站点固定使用白底黑字的浅色主题，不跟随系统深色模式，也没有暗色模式切换按钮。
 - 公式使用 Quartz 默认的 KaTeX 预渲染；KaTeX CSS/字体已自托管，不依赖 jsDelivr。
 - 原论文图片仅作阅读笔记使用；如对外分发，请遵守原论文版权/许可。
 

@@ -13,9 +13,23 @@ configuration:
       header: "Schibsted Grotesk"
       body: "Source Sans Pro"
       code: "IBM Plex Mono"
+    colors:
+      # A plain white page with black text.  The dark-mode toggle plugin is
+      # disabled below so a dark OS/browser preference cannot switch the site
+      # to its dark palette.
+      lightMode:
+        light: "#ffffff"
+        lightgray: "#e7e7e7"
+        gray: "#666666"
+        darkgray: "#222222"
+        dark: "#111111"
+        secondary: "#1f5f8b"
+        tertiary: "#2f7a6b"
+        highlight: rgba(31, 95, 139, 0.12)
+        textHighlight: "#fff23688"
 
 plugins:
-  # Keep the site deliberately small: reading, search, explorer, TOC, dark mode.
+  # Keep the site deliberately small: reading, search, explorer, TOC.
   - source: "@quartz-community/graph"
     enabled: false
   - source: "@quartz-community/backlinks"
@@ -31,4 +45,6 @@ plugins:
   - source: "@quartz-community/folder-page"
     enabled: false
   - source: "@quartz-community/short-permalinks"
+    enabled: false
+  - source: "@quartz-community/darkmode"
     enabled: false
